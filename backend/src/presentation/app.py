@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.src.presentation.api.v1.rooms_router import router as rooms_router
 from backend.src.presentation.api.v1.token_router import router as token_router
 from backend.src.presentation.api.v1.health_router import router as health_router
+from backend.src.presentation.api.v1.auth_router import router as auth_router
 from backend.src.presentation.api.dependencies import (
     get_media_gateway,
     get_room_repository,
@@ -42,7 +43,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(token_router, prefix="/api")
     app.include_router(rooms_router, prefix="/api")
     app.include_router(health_router, prefix="/api")
+    app.include_router(auth_router, prefix="/api")
 
     @app.get("/")
     async def root():

@@ -44,6 +44,13 @@ async def test_token_endpoint():
         assert "livekit_url" in data
 
 @pytest.mark.asyncio
+async def test_development_principal_endpoint():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/auth/me")
+        assert res.status_code == 200
+        assert res.json()["role"] == "admin"
+
+@pytest.mark.asyncio
 async def test_mute_endpoint():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         res = await client.post("/api/rooms/mute", json={

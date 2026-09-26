@@ -214,13 +214,16 @@
       <button id="disconnectBtn" class="btn btn-danger" onclick="disconnectPatient()" disabled>Disconnect</button>
     </div>
 
+    <input id="deviceKey" type="password" placeholder="Device key (required in secure mode)"
+      style="width:100%;box-sizing:border-box;margin-top:12px;padding:10px;border-radius:6px;border:1px solid #334155;background:#111827;color:#fff" />
+
     <div id="log">Console ready. Select room and connect.</div>
   </div>
 
   <!-- Audio playback element for technician's incoming voice -->
   <audio id="mainAudio" playsinline></audio>
 
-  <script src="https://cdn.jsdelivr.net/npm/livekit-client@1.15.4/dist/livekit-client.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@1.15.13/dist/livekit-client.umd.min.js"></script>
 
   <script>
     // Configurable backend URL
@@ -231,6 +234,7 @@
     // Read room query parameter or default to room-1
     const params = new URLSearchParams(window.location.search);
     let CURRENT_ROOM = params.get("room") || "room-1";
+    document.getElementById("deviceKey").value = localStorage.getItem("intercom_device_key") || "";
 
     // Populate 34 rooms dropdown
     const selectEl = document.getElementById("roomSelect");
@@ -369,9 +373,14 @@
       log(`Connecting to ${CURRENT_ROOM} as ${patientId}...`);
 
       try {
+        const deviceKey = document.getElementById("deviceKey").value.trim();
+        if (deviceKey) localStorage.setItem("intercom_device_key", deviceKey);
         const res = await fetch(`${BACKEND}/api/token`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(deviceKey ? { "X-Device-Key": deviceKey } : {})
+          },
           body: JSON.stringify({
             room_name: CURRENT_ROOM,
             participant_name: patientId,
@@ -379,17 +388,31 @@
           })
         });
 
-        if (!res.ok) throw new Error("Token request failed");
+        if (!res.ok) {
+          const failure = await res.json().catch(() => ({}));
+          throw new Error(failure.detail || "Token request failed");
+        }
         const data = await res.json();
 
-        room = new LivekitClient.Room({
+        const roomOptions = {
           adaptiveStream: true,
           audioCaptureDefaults: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true
           }
-        });
+        };
+        let e2eeWorker = null;
+        if (data.e2ee_enabled && data.e2ee_key) {
+          const keyProvider = new LivekitClient.ExternalE2EEKeyProvider();
+          await keyProvider.setKey(data.e2ee_key);
+          const workerSource = `importScripts("https://cdn.jsdelivr.net/npm/livekit-client@1.15.13/dist/livekit-client.e2ee.worker.js");`;
+          const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
+          e2eeWorker = new Worker(workerUrl);
+          roomOptions.e2ee = { keyProvider, worker: e2eeWorker };
+        }
+        room = new LivekitClient.Room(roomOptions);
+        room.__e2eeWorker = e2eeWorker;
 
         room.on(LivekitClient.RoomEvent.Connected, async () => {
           log("Connected to LiveKit SFU.");
@@ -448,6 +471,10 @@
         });
 
         await room.connect(data.livekit_url, data.token, { autoSubscribe: true });
+        if (data.e2ee_enabled) {
+          await room.setE2EEEnabled(true);
+          log("Application-level E2EE enabled");
+        }
 
       } catch (err) {
         log("Connection error: " + err.message);
@@ -461,6 +488,7 @@
         localAudioTrack = null;
       }
       if (room) {
+        if (room.__e2eeWorker) room.__e2eeWorker.terminate();
         await room.disconnect();
         room = null;
       }

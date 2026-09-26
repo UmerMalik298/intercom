@@ -23,9 +23,9 @@ class LiveKitMediaGateway(IMediaServerGateway):
             room=room_name,
             can_publish=True,
             can_subscribe=True,
-            can_publish_data=True
+            can_publish_data=is_technician
         )
-        token.with_ttl(timedelta(hours=24))
+        token.with_ttl(timedelta(minutes=15))
         token.with_grants(grants)
         token.with_name(participant_identity)
         token.with_identity(participant_identity)

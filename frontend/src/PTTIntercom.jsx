@@ -1,6 +1,11 @@
 // frontend/src/PTTIntercom.jsx
 import React, { useState, useRef } from "react";
-import { Room, RoomEvent, createLocalAudioTrack } from "livekit-client";
+import {
+  Room,
+  RoomEvent,
+  createLocalAudioTrack,
+  ExternalE2EEKeyProvider,
+} from "livekit-client";
 import { apiClient } from "./services/apiClient";
 import { useRoomStatus } from "./hooks/useRoomStatus";
 import { useSpacebarPTT } from "./hooks/useSpacebarPTT";
@@ -31,6 +36,15 @@ export default function PTTIntercom() {
   const patientAudioRef = useRef(null);
   const broadcastRoomsRef = useRef([]);
   const isConnectingRef = useRef(false);
+  const e2eeWorkerRef = useRef(null);
+
+  const createSecureRoom = async (options, e2eeEnabled, e2eeKey) => {
+    if (!e2eeEnabled || !e2eeKey) return new Room(options);
+    const keyProvider = new ExternalE2EEKeyProvider();
+    await keyProvider.setKey(e2eeKey);
+    const worker = new Worker(new URL("livekit-client/e2ee-worker", import.meta.url));
+    return { room: new Room({ ...options, e2ee: { keyProvider, worker } }), worker };
+  };
 
   // ── Push-to-Talk Logic ──────────────────────────────────────────────
   const startTalking = async () => {
@@ -93,6 +107,10 @@ export default function PTTIntercom() {
       roomRef.current = null;
       audioTrackRef.current = null;
     }
+    if (e2eeWorkerRef.current) {
+      e2eeWorkerRef.current.terminate();
+      e2eeWorkerRef.current = null;
+    }
     setConnStatus("disconnected");
     setIsTransmitting(false);
     setPatientSpeaking(false);
@@ -106,9 +124,9 @@ export default function PTTIntercom() {
     setError(null);
 
     try {
-      const { token, livekit_url, ice_servers } = await apiClient.fetchToken(roomName);
+      const { token, livekit_url, ice_servers, e2ee_enabled, e2ee_key } = await apiClient.fetchToken(roomName);
 
-      const room = new Room({
+      const secureRoom = await createSecureRoom({
         adaptiveStream: true,
         dynacast: true,
         audioCaptureDefaults: {
@@ -117,7 +135,9 @@ export default function PTTIntercom() {
           autoGainControl: true,
         },
         rtcConfig: ice_servers ? { iceServers: ice_servers } : undefined,
-      });
+      }, e2ee_enabled, e2ee_key);
+      const room = secureRoom.room || secureRoom;
+      e2eeWorkerRef.current = secureRoom.worker || null;
 
       roomRef.current = room;
 
@@ -169,6 +189,7 @@ export default function PTTIntercom() {
       });
 
       await room.connect(livekit_url, token, { autoSubscribe: true });
+      if (e2ee_enabled) await room.setE2EEEnabled(true);
 
       const localAudioTrack = await createLocalAudioTrack({
         echoCancellation: true,
@@ -209,11 +230,13 @@ export default function PTTIntercom() {
 
       const promises = targetRooms.map(async (r) => {
         try {
-          const { token, livekit_url } = await apiClient.fetchToken(r.name, "technician-broadcast");
-          const lkRoom = new Room({ adaptiveStream: true });
+          const { token, livekit_url, e2ee_enabled, e2ee_key } = await apiClient.fetchToken(r.name, "technician-broadcast");
+          const secureRoom = await createSecureRoom({ adaptiveStream: true }, e2ee_enabled, e2ee_key);
+          const lkRoom = secureRoom.room || secureRoom;
           await lkRoom.connect(livekit_url, token, { autoSubscribe: false });
+          if (e2ee_enabled) await lkRoom.setE2EEEnabled(true);
           await lkRoom.localParticipant.publishTrack(broadcastTrack);
-          return { room: lkRoom, track: broadcastTrack };
+          return { room: lkRoom, track: broadcastTrack, worker: secureRoom.worker || null };
         } catch (e) {
           return null;
         }
@@ -235,6 +258,7 @@ export default function PTTIntercom() {
       if (item?.room) {
         try { await item.room.disconnect(); } catch (e) {}
       }
+      if (item?.worker) item.worker.terminate();
     }
     broadcastRoomsRef.current = [];
     setIsBroadcasting(false);

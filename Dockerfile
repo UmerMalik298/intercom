@@ -11,8 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend source
+# Copy backend source and compatibility facade
 COPY app /app/app
+COPY backend /app/backend
 
 EXPOSE 8000
 

@@ -10,3 +10,5 @@ class TokenResponseDTO(BaseModel):
     token: str
     livekit_url: str
     ice_servers: Optional[List[Dict[str, Any]]] = None
+    e2ee_enabled: bool = False
+    e2ee_key: Optional[str] = None

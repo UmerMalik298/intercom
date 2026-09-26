@@ -49,10 +49,11 @@ except ImportError:
 
 
 class PatientEndpoint:
-    def __init__(self, backend_url: str, room_name: str, gpio_pin: int = 17, mock_gpio: bool = False):
+    def __init__(self, backend_url: str, room_name: str, device_key: str = "", gpio_pin: int = 17, mock_gpio: bool = False):
         self.backend_url = backend_url.rstrip("/")
         self.room_name = room_name
         self.participant_name = f"patient-{room_name}"
+        self.device_key = device_key
         self.gpio_pin = gpio_pin
         self.mock_gpio = mock_gpio or not GPIO_AVAILABLE
         
@@ -74,7 +75,8 @@ class PatientEndpoint:
             "is_technician": False
         }
         logger.info(f"Requesting token from {url} for room '{self.room_name}'...")
-        res = requests.post(url, json=payload, timeout=10)
+        headers = {"X-Device-Key": self.device_key} if self.device_key else {}
+        res = requests.post(url, json=payload, headers=headers, timeout=10)
         res.raise_for_status()
         return res.json()
 
@@ -84,6 +86,14 @@ class PatientEndpoint:
         token = token_data["token"]
         livekit_url = token_data["livekit_url"]
 
+        room_options = rtc.RoomOptions(auto_subscribe=True)
+        if token_data.get("e2ee_enabled") and token_data.get("e2ee_key"):
+            room_options.encryption = rtc.E2EEOptions(
+                key_provider_options=rtc.KeyProviderOptions(
+                    shared_key=token_data["e2ee_key"].encode("utf-8")
+                )
+            )
+            logger.info("Application-level E2EE enabled")
         self.room = rtc.Room()
 
         # Register event callbacks
@@ -121,7 +131,7 @@ class PatientEndpoint:
 
         # Connect to room (DTLS-SRTP encrypted)
         logger.info(f"Connecting to LiveKit SFU at {livekit_url}...")
-        await self.room.connect(livekit_url, token)
+        await self.room.connect(livekit_url, token, options=room_options)
 
         # Initialize audio input source (16kHz or 48kHz mono for voice)
         self.audio_source = rtc.AudioSource(sample_rate=48000, num_channels=1)
@@ -207,6 +217,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Raspberry Pi WebRTC Patient Intercom Endpoint")
     parser.add_argument("--room", type=str, default="room-1", help="Isolation Room Name (e.g. room-1 to room-34)")
     parser.add_argument("--backend", type=str, default="http://localhost:8000", help="Intercom Backend URL")
+    parser.add_argument("--device-key", default=os.getenv("INTERCOM_DEVICE_KEY", ""), help="Registered patient device credential")
     parser.add_argument("--gpio", type=int, default=17, help="Raspberry Pi GPIO Pin for PTT Button (default: 17)")
     parser.add_argument("--mock-gpio", action="store_true", help="Simulate GPIO for desktop testing")
     return parser.parse_args()
@@ -221,6 +232,7 @@ if __name__ == "__main__":
     endpoint = PatientEndpoint(
         backend_url=args.backend,
         room_name=args.room,
+        device_key=args.device_key,
         gpio_pin=args.gpio,
         mock_gpio=args.mock_gpio
     )

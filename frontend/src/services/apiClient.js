@@ -1,65 +1,99 @@
-// frontend/src/services/apiClient.js
 const DEFAULT_BACKEND =
   process.env.REACT_APP_BACKEND_URL ||
   (window.location.hostname === "localhost"
     ? "http://localhost:8000"
     : window.location.origin);
 
+const TOKEN_KEY = "intercom_access_token";
+
 export const apiClient = {
   baseUrl: DEFAULT_BACKEND,
 
+  get accessToken() {
+    return sessionStorage.getItem(TOKEN_KEY);
+  },
+
+  set accessToken(value) {
+    if (value) sessionStorage.setItem(TOKEN_KEY, value);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  },
+
+  headers(extra = {}) {
+    return {
+      ...extra,
+      ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
+    };
+  },
+
+  async securityStatus() {
+    const res = await fetch(`${this.baseUrl}/api/health`);
+    if (!res.ok) throw new Error("Backend health check failed");
+    return res.json();
+  },
+
+  async login(email, password) {
+    const res = await fetch(`${this.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Login failed");
+    this.accessToken = data.access_token;
+    return data.user;
+  },
+
+  async me() {
+    const res = await fetch(`${this.baseUrl}/api/auth/me`, { headers: this.headers() });
+    if (!res.ok) throw new Error("Session is invalid or expired");
+    return res.json();
+  },
+
+  logout() {
+    this.accessToken = null;
+  },
+
   async getRoomsStatus() {
-    try {
-      const res = await fetch(`${this.baseUrl}/api/rooms/status`);
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      return await res.json();
-    } catch (err) {
-      // Fallback to basic /rooms
-      const res2 = await fetch(`${this.baseUrl}/api/rooms`);
-      return await res2.json();
-    }
+    const res = await fetch(`${this.baseUrl}/api/rooms/status`, { headers: this.headers() });
+    if (!res.ok) throw new Error(`Room status failed: ${res.status}`);
+    return res.json();
   },
 
   async fetchToken(roomName, participantName = "technician-console", isTechnician = true) {
     const res = await fetch(`${this.baseUrl}/api/token`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: this.headers({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         room_name: roomName,
         participant_name: participantName,
         is_technician: isTechnician,
       }),
     });
-    if (!res.ok) throw new Error(`Token request failed: ${res.statusText}`);
-    return await res.json();
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Token request failed: ${res.status}`);
+    return data;
   },
 
-  async broadcastToAll() {
-    const res = await fetch(`${this.baseUrl}/api/rooms/broadcast`, {
+  async post(path, body) {
+    const res = await fetch(`${this.baseUrl}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: body ? JSON.stringify(body) : undefined,
     });
-    return await res.json();
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Request failed: ${res.status}`);
+    return data;
   },
 
-  async triggerEmergencyOverride() {
-    const res = await fetch(`${this.baseUrl}/api/rooms/emergency-override`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-    });
-    return await res.json();
+  broadcastToAll() {
+    return this.post("/api/rooms/broadcast");
   },
 
-  async muteRoom(roomName, muted = true, muteAll = false) {
-    const res = await fetch(`${this.baseUrl}/api/rooms/mute`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        room_name: roomName,
-        muted,
-        mute_all: muteAll,
-      }),
-    });
-    return await res.json();
-  }
+  triggerEmergencyOverride() {
+    return this.post("/api/rooms/emergency-override");
+  },
+
+  muteRoom(roomName, muted = true, muteAll = false) {
+    return this.post("/api/rooms/mute", { room_name: roomName, muted, mute_all: muteAll });
+  },
 };

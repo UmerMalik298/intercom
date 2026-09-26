@@ -1,8 +1,11 @@
 import logging
+import hashlib
+import hmac
 from typing import Dict, Any, List, Optional
 from backend.src.domain.interfaces.room_repository import IRoomRepository
 from backend.src.domain.interfaces.media_gateway import IMediaServerGateway
 from backend.src.application.dtos.token_dtos import TokenRequestDTO, TokenResponseDTO
+from backend.src.domain.entities.security import SecurityPrincipal, UserRole
 
 logger = logging.getLogger("intercom.application.intercom_service")
 
@@ -21,17 +24,43 @@ class IntercomCallService:
         self._livekit_url = livekit_url
         self._ice_servers = ice_servers or []
 
-    def issue_token(self, request: TokenRequestDTO) -> TokenResponseDTO:
+    def issue_token(
+        self,
+        request: TokenRequestDTO,
+        principal: Optional[SecurityPrincipal] = None,
+        e2ee_master_key: Optional[str] = None,
+    ) -> TokenResponseDTO:
         """Issues cryptographically signed token for a technician or patient endpoint."""
+        if principal and not principal.can_access_room(request.room_name):
+            raise PermissionError(f"Access to {request.room_name} is not assigned to this account")
+
+        is_technician = (
+            principal.role in {UserRole.ADMIN, UserRole.TECHNICIAN}
+            if principal
+            else request.is_technician
+        )
+        participant_identity = request.participant_name
+        if principal:
+            prefix = "technician" if is_technician else "patient-device"
+            participant_identity = f"{prefix}-{principal.subject}".replace(":", "-")
         token = self._media_gateway.generate_token(
             room_name=request.room_name,
-            participant_identity=request.participant_name,
-            is_technician=request.is_technician
+            participant_identity=participant_identity,
+            is_technician=is_technician
         )
+        e2ee_key = None
+        if e2ee_master_key:
+            e2ee_key = hmac.new(
+                e2ee_master_key.encode("utf-8"),
+                request.room_name.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
         return TokenResponseDTO(
             token=token,
             livekit_url=self._livekit_url,
-            ice_servers=self._ice_servers if self._ice_servers else None
+            ice_servers=self._ice_servers if self._ice_servers else None,
+            e2ee_enabled=bool(e2ee_key),
+            e2ee_key=e2ee_key,
         )
 
     async def broadcast_to_all_rooms(self) -> Dict[str, Any]:
