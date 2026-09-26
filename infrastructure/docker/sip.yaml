@@ -1,0 +1,26 @@
+# LiveKit SIP Bridge Configuration
+# Connects existing hospital SIP PBX / hardware intercom stations into LiveKit rooms
+
+api_key: devkey
+api_secret: secret
+ws_url: ws://livekit:7880
+
+sip:
+  # Local SIP listening port for hospital PBX
+  listen_port: 5060
+
+# Trunk configuration to connect to Hospital PBX (e.g. FreePBX, Asterisk, Cisco CUCM)
+trunks:
+  - id: hospital-pbx
+    inbound_numbers:
+      - "1001"
+      - "1002"
+    # Mapping SIP extension or dialed number to 34 rooms
+    # E.g. Dialing 8001 connects to room-1, 8034 connects to room-34
+    rules:
+      - name: room-mapping
+        match:
+          to: "80([0-9]{2})"
+        action:
+          type: join_room
+          room_prefix: "room-"

@@ -1,0 +1,25 @@
+port: 7880
+bind_addresses:
+  - ""
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: false
+  # Local Docker development: advertise the Windows host address to browsers
+  # instead of the container-only 172.x address.
+  node_ip: 127.0.0.1
+
+# API Keys and Secrets for Intercom Authentication
+keys:
+  devkey: local-development-secret-at-least-32-characters
+
+logging:
+  json: false
+  level: info
+
+room:
+  auto_create: true
+  empty_timeout: 300
+  max_participants: 100

@@ -1,0 +1,19 @@
+[Unit]
+Description=Raspberry Pi WebRTC Patient Intercom Endpoint
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/WebRTC-InterCom/raspberry_pi
+Environment="PYTHONUNBUFFERED=1"
+# Room number and backend URL can be customized here or in /etc/default/intercom
+ExecStart=/home/pi/WebRTC-InterCom/.venv/bin/python patient_endpoint.py --room room-1 --backend http://192.168.1.100:8000 --gpio 17
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

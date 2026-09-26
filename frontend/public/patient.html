@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Patient Intercom Endpoint</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #090d16;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+      gap: 16px;
+    }
+    .card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 16px;
+      padding: 28px;
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+    .emergency-alert {
+      display: none;
+      width: 100%;
+      max-width: 440px;
+      background: #dc2626;
+      color: white;
+      padding: 16px;
+      border-radius: 12px;
+      font-weight: bold;
+      font-size: 15px;
+      text-align: center;
+      animation: flash 1s infinite alternate;
+    }
+    @keyframes flash {
+      from { opacity: 1; transform: scale(1); }
+      to { opacity: 0.8; transform: scale(0.98); }
+    }
+    h2 { font-size: 22px; color: #f8fafc; font-weight: 700; }
+    .room-selector-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: #94a3b8;
+    }
+    select {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .status-badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #ef4444;
+    }
+    .dot.connected { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot.transmitting { background: #3b82f6; box-shadow: 0 0 8px #3b82f6; }
+    .dot.speaking { background: #eab308; box-shadow: 0 0 8px #eab308; }
+
+    #audioUnlockBanner {
+      display: none;
+      width: 100%;
+      background: #f59e0b;
+      color: #000;
+      padding: 12px 18px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 14px;
+      border: none;
+      cursor: pointer;
+    }
+
+    /* Patient PTT Button */
+    .patient-ptt {
+      width: 160px;
+      height: 160px;
+      border-radius: 50%;
+      border: 4px solid rgba(255, 255, 255, 0.1);
+      background: #2563eb;
+      color: white;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      user-select: none;
+      transition: all 0.15s ease;
+      box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
+    }
+    .patient-ptt:disabled {
+      background: #334155;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+    .patient-ptt.talking {
+      background: #16a34a;
+      box-shadow: 0 0 0 12px rgba(22, 163, 74, 0.3), 0 6px 24px rgba(22, 163, 74, 0.5);
+      transform: scale(0.95);
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      width: 100%;
+    }
+    .btn {
+      flex: 1;
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .btn-primary { background: #2563eb; color: white; }
+    .btn-danger { background: #334155; color: #94a3b8; }
+    .btn-danger:hover { background: #7f1d1d; color: #fecaca; }
+
+    #log {
+      width: 100%;
+      background: #090d16;
+      border: 1px solid #1e293b;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 11px;
+      color: #64748b;
+      max-height: 110px;
+      overflow-y: auto;
+      text-align: left;
+      font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Emergency Flash Banner -->
+  <div id="emergencyBanner" class="emergency-alert">
+    🚨 EMERGENCY OVERRIDE ACTIVE — LISTEN TO TECHNICIAN
+  </div>
+
+  <div class="card">
+    <h2 id="roomTitle">🛏️ Patient Room Endpoint</h2>
+
+    <div class="room-selector-row">
+      <label for="roomSelect">Isolation Room:</label>
+      <select id="roomSelect" onchange="changeRoom()">
+        <!-- Generated 1 to 34 -->
+      </select>
+    </div>
+
+    <div class="status-badge">
+      <span class="dot" id="connDot"></span>
+      <span id="connText">Disconnected</span>
+    </div>
+
+    <button id="audioUnlockBanner" onclick="unlockAudio()">
+      👆 TAP TO ENABLE AUDIO OUTPUT
+    </button>
+
+    <!-- Patient Talk Button (Half-Duplex PTT) -->
+    <button
+      id="patientPttBtn"
+      class="patient-ptt"
+      disabled
+      onmousedown="startPatientTalk()"
+      onmouseup="stopPatientTalk()"
+      onmouseleave="stopPatientTalk()"
+      ontouchstart="startPatientTalk(event)"
+      ontouchend="stopPatientTalk(event)"
+    >
+      <span style="font-size: 28px;">🎙️</span>
+      <span id="pttBtnText">HOLD TO TALK</span>
+      <span style="font-size: 10px; opacity: 0.8;">[Spacebar]</span>
+    </button>
+
+    <div id="audioStatusText" style="font-size: 13px; color: #94a3b8;">
+      Audio: Standby
+    </div>
+
+    <div class="btn-row">
+      <button id="connectBtn" class="btn btn-primary" onclick="connectPatient()">Connect</button>
+      <button id="disconnectBtn" class="btn btn-danger" onclick="disconnectPatient()" disabled>Disconnect</button>
+    </div>
+
+    <div id="log">Console ready. Select room and connect.</div>
+  </div>
+
+  <!-- Audio playback element for technician's incoming voice -->
+  <audio id="mainAudio" playsinline></audio>
+
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@1.15.4/dist/livekit-client.umd.min.js"></script>
+
+  <script>
+    // Configurable backend URL
+    const BACKEND = window.location.hostname === "localhost"
+      ? "http://localhost:8000"
+      : window.location.origin;
+
+    // Read room query parameter or default to room-1
+    const params = new URLSearchParams(window.location.search);
+    let CURRENT_ROOM = params.get("room") || "room-1";
+
+    // Populate 34 rooms dropdown
+    const selectEl = document.getElementById("roomSelect");
+    for (let i = 1; i <= 34; i++) {
+      const opt = document.createElement("option");
+      opt.value = `room-${i}`;
+      opt.textContent = `Room ${i < 10 ? '0' + i : i}`;
+      if (opt.value === CURRENT_ROOM) opt.selected = true;
+      selectEl.appendChild(opt);
+    }
+
+    function updateTitle() {
+      const num = CURRENT_ROOM.replace("room-", "");
+      document.getElementById("roomTitle").textContent = `🛏️ Patient Room ${num.padStart(2, '0')}`;
+    }
+    updateTitle();
+
+    function changeRoom() {
+      CURRENT_ROOM = selectEl.value;
+      updateTitle();
+      if (room) {
+        disconnectPatient().then(() => connectPatient());
+      }
+    }
+
+    let room = null;
+    let localAudioTrack = null;
+    let audioUnlocked = false;
+    let pendingTrack = null;
+    let isTalking = false;
+
+    function log(msg) {
+      const box = document.getElementById("log");
+      const line = document.createElement("div");
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setConnStatus(connected, text) {
+      const dot = document.getElementById("connDot");
+      dot.className = "dot" + (connected ? " connected" : "");
+      document.getElementById("connText").textContent = text || (connected ? `Connected (${CURRENT_ROOM})` : "Disconnected");
+      document.getElementById("connectBtn").disabled = connected;
+      document.getElementById("disconnectBtn").disabled = !connected;
+      document.getElementById("patientPttBtn").disabled = !connected;
+    }
+
+    async function unlockAudio() {
+      const audioEl = document.getElementById("mainAudio");
+      audioEl.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      try {
+        await audioEl.play();
+        audioUnlocked = true;
+        document.getElementById("audioUnlockBanner").style.display = "none";
+        log("Speaker audio output unlocked.");
+        if (pendingTrack) {
+          await attachTrack(pendingTrack);
+          pendingTrack = null;
+        }
+      } catch (err) {
+        log("Audio unlock error: " + err.message);
+      }
+    }
+
+    async function attachTrack(track) {
+      const audioEl = document.getElementById("mainAudio");
+      audioEl.srcObject = new MediaStream([track.mediaStreamTrack]);
+      audioEl.volume = 1.0;
+      try {
+        await audioEl.play();
+        log("🔊 Receiving technician audio feed.");
+        document.getElementById("audioStatusText").textContent = "🔊 Technician Connected";
+      } catch (err) {
+        pendingTrack = track;
+        document.getElementById("audioUnlockBanner").style.display = "block";
+      }
+
+      track.on("muted", () => {
+        document.getElementById("audioStatusText").textContent = "Technician mic idle (Listening)";
+      });
+      track.on("unmuted", () => {
+        document.getElementById("audioStatusText").textContent = "📢 Technician speaking!";
+      });
+    }
+
+    // Patient Half-Duplex Push-to-Talk
+    async function startPatientTalk(e) {
+      if (e) e.preventDefault();
+      if (!localAudioTrack || !room || isTalking) return;
+      try {
+        await localAudioTrack.unmute();
+        isTalking = true;
+        const btn = document.getElementById("patientPttBtn");
+        btn.classList.add("talking");
+        document.getElementById("pttBtnText").textContent = "TRANSMITTING...";
+        document.getElementById("connDot").className = "dot transmitting";
+        document.getElementById("audioStatusText").textContent = "🎙️ You are speaking to technician";
+      } catch (err) {
+        log("Talk error: " + err.message);
+      }
+    }
+
+    async function stopPatientTalk(e) {
+      if (e) e.preventDefault();
+      if (!localAudioTrack || !isTalking) return;
+      try {
+        await localAudioTrack.mute();
+        isTalking = false;
+        const btn = document.getElementById("patientPttBtn");
+        btn.classList.remove("talking");
+        document.getElementById("pttBtnText").textContent = "HOLD TO TALK";
+        document.getElementById("connDot").className = "dot connected";
+        document.getElementById("audioStatusText").textContent = "Listening to technician";
+      } catch (err) {
+        log("Mute error: " + err.message);
+      }
+    }
+
+    // Spacebar Hotkey
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && !e.repeat && room && !isTalking) {
+        e.preventDefault();
+        startPatientTalk();
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && isTalking) {
+        e.preventDefault();
+        stopPatientTalk();
+      }
+    });
+
+    async function connectPatient() {
+      const patientId = `patient-${CURRENT_ROOM}`;
+      log(`Connecting to ${CURRENT_ROOM} as ${patientId}...`);
+
+      try {
+        const res = await fetch(`${BACKEND}/api/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room_name: CURRENT_ROOM,
+            participant_name: patientId,
+            is_technician: false
+          })
+        });
+
+        if (!res.ok) throw new Error("Token request failed");
+        const data = await res.json();
+
+        room = new LivekitClient.Room({
+          adaptiveStream: true,
+          audioCaptureDefaults: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+
+        room.on(LivekitClient.RoomEvent.Connected, async () => {
+          log("Connected to LiveKit SFU.");
+          setConnStatus(true);
+          document.getElementById("audioUnlockBanner").style.display = "block";
+
+          // Create local microphone track for return audio to technician
+          try {
+            localAudioTrack = await LivekitClient.createLocalAudioTrack({
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            });
+            await room.localParticipant.publishTrack(localAudioTrack);
+            // Default muted for half-duplex
+            await localAudioTrack.mute();
+            log("Microphone ready. Hold PTT button to speak.");
+          } catch (micErr) {
+            log("Mic initialization warning: " + micErr.message);
+          }
+        });
+
+        room.on(LivekitClient.RoomEvent.Disconnected, () => {
+          log("Disconnected.");
+          setConnStatus(false);
+          document.getElementById("emergencyBanner").style.display = "none";
+        });
+
+        // Technician audio track arrival
+        room.on(LivekitClient.RoomEvent.TrackSubscribed, async (track) => {
+          if (track.kind === "audio") {
+            log("Subscribed to technician audio track.");
+            if (audioUnlocked) {
+              await attachTrack(track);
+            } else {
+              pendingTrack = track;
+              document.getElementById("audioUnlockBanner").style.display = "block";
+            }
+          }
+        });
+
+        // Listen for Emergency / Broadcast / Remote Mute data messages
+        room.on(LivekitClient.RoomEvent.DataReceived, (payload) => {
+          try {
+            const msg = JSON.parse(new TextDecoder().decode(payload));
+            if (msg.type === "emergency_override") {
+              log("🚨 EMERGENCY OVERRIDE RECEIVED");
+              document.getElementById("emergencyBanner").style.display = "block";
+              // Stop talking if patient is currently speaking
+              stopPatientTalk();
+            } else if (msg.type === "remote_mute") {
+              log("Technician remote mute command received");
+              stopPatientTalk();
+            }
+          } catch (e) {}
+        });
+
+        await room.connect(data.livekit_url, data.token, { autoSubscribe: true });
+
+      } catch (err) {
+        log("Connection error: " + err.message);
+        setConnStatus(false);
+      }
+    }
+
+    async function disconnectPatient() {
+      if (localAudioTrack) {
+        localAudioTrack.stop();
+        localAudioTrack = null;
+      }
+      if (room) {
+        await room.disconnect();
+        room = null;
+      }
+      document.getElementById("mainAudio").srcObject = null;
+      setConnStatus(false);
+      log("Disconnected.");
+    }
+  </script>
+</body>
+</html>

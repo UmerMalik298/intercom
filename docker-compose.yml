@@ -1,0 +1,109 @@
+services:
+  # ---------------------------------------------------------------------------
+  # 1. LiveKit SFU Server (Self-Hosted Media Server with DTLS-SRTP Encryption)
+  # ---------------------------------------------------------------------------
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: intercom_livekit
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    volumes:
+      - ./infrastructure/docker/livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7880:7880"         # Signaling & HTTP/WSS
+      - "7881:7881"         # WebRTC over TCP
+      - "50000-50100:50000-50100/udp" # WebRTC Media over UDP (DTLS-SRTP)
+    environment:
+      - "LIVEKIT_KEYS=devkey: local-development-secret-at-least-32-characters"
+    networks:
+      - intercom_net
+
+  # ---------------------------------------------------------------------------
+  # 2. Coturn STUN/TURN Server (NAT Traversal for Hospital VLANs / MRI Shielding)
+  # ---------------------------------------------------------------------------
+  coturn:
+    image: coturn/coturn:latest
+    container_name: intercom_coturn
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/docker/turnserver.conf:/etc/turnserver.conf:ro
+    ports:
+      - "3478:3478/tcp"     # STUN / TURN TCP
+      - "3478:3478/udp"     # STUN / TURN UDP
+      - "49152-49200:49152-49200/udp" # TURN Relay Ports
+    networks:
+      - intercom_net
+
+  # ---------------------------------------------------------------------------
+  # 3. FastAPI Intercom Backend (Clean Architecture Backend Service)
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: intercom_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - LIVEKIT_URL=ws://livekit:7880
+      - LIVEKIT_API_KEY=devkey
+      - LIVEKIT_API_SECRET=local-development-secret-at-least-32-characters
+      - TOTAL_ROOMS=34
+      - STUN_SERVER=stun:coturn:3478
+      - TURN_SERVER=turn:coturn:3478
+      - TURN_USERNAME=intercom
+      - TURN_PASSWORD=intercomsecret
+    depends_on:
+      - livekit
+      - coturn
+    networks:
+      - intercom_net
+
+  # ---------------------------------------------------------------------------
+  # 4. Caddy HTTPS / WSS Reverse Proxy (Automated TLS for Local Network / Browser Mic)
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.7-alpine
+    container_name: intercom_caddy
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "8443:8443"        # HTTPS & WSS endpoint
+    depends_on:
+      - backend
+      - livekit
+    networks:
+      - intercom_net
+
+  # ---------------------------------------------------------------------------
+  # 5. Optional SIP Bridge Service (For existing hospital SIP hardware PBX)
+  # Run with: docker compose --profile sip up -d
+  # ---------------------------------------------------------------------------
+  sip:
+    image: livekit/sip:latest
+    container_name: intercom_sip_bridge
+    profiles:
+      - sip
+    restart: unless-stopped
+    command: --config /etc/sip.yaml
+    volumes:
+      - ./infrastructure/docker/sip.yaml:/etc/sip.yaml:ro
+    ports:
+      - "5060:5060/udp"     # SIP Signaling UDP
+      - "5060:5060/tcp"     # SIP Signaling TCP
+    depends_on:
+      - livekit
+    networks:
+      - intercom_net
+
+networks:
+  intercom_net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

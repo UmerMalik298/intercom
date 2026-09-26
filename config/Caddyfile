@@ -1,0 +1,24 @@
+{
+    # Enable internal self-signed TLS for local network IP / localhost
+    auto_https disable_redirects
+}
+
+# Replace :8443 with your hospital local IP or hostname (e.g., https://192.168.1.100 or https://intercom.local)
+:8443 {
+    tls internal
+
+    # Route LiveKit WebRTC signaling (WSS)
+    handle /rtc* {
+        reverse_proxy livekit:7880
+    }
+
+    # Route FastAPI Intercom Backend
+    handle /api/* {
+        reverse_proxy backend:8000
+    }
+
+    # Route Root to Frontend Web Control Interface
+    handle /* {
+        reverse_proxy frontend:3000
+    }
+}
